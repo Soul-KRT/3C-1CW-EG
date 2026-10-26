@@ -15,6 +15,9 @@ public final class RewardIntegration {
         support = null;
         if (!Bukkit.getPluginManager().isPluginEnabled("ProjectKorra")) return;
         try {
+            Class.forName("com.projectkorra.projectkorra.upgrade.UpgradeEconomy", false, plugin.getClass().getClassLoader());
+            Class.forName("com.projectkorra.projectkorra.ProjectKorra", false, plugin.getClass().getClassLoader())
+                .getMethod("getSkillUpgradeService");
             support = (Support) Class.forName(
                 "ru.cwcode.soul_krt.elementcraft.elementgacha.integration.korra.KorraRewardSupport",
                 true, plugin.getClass().getClassLoader()).getDeclaredConstructor().newInstance();
@@ -28,7 +31,14 @@ public final class RewardIntegration {
         if (support == null) throw new IllegalStateException("ElementReward requires the compatible ProjectKorra integration");
         return support;
     }
-    public static void registerEconomy(Plugin plugin) { if (support != null) support.registerEconomy(plugin); }
+    public static void registerEconomy(Plugin plugin) {
+        if (support == null) return;
+        try { support.registerEconomy(plugin); }
+        catch (RuntimeException | LinkageError error) {
+            support = null;
+            plugin.getLogger().warning("ProjectKorra economy integration was disabled: " + error);
+        }
+    }
     public static void clear() { support = null; }
 
     public interface Support {
