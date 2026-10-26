@@ -30,6 +30,12 @@ import ru.cwcode.tkach.refreshmenu.RefreshMenu;
 public final class ElementGacha extends PaperPlatform {
 
     @Override
+    public void configureDiApplication(ru.cwcode.tkach.minedi.DiApplication application) {
+        super.configureDiApplication(application);
+        application.excludePackageFromAutoScan(getClass().getPackageName() + ".integration.korra");
+    }
+
+    @Override
     public void onLoad() {
         MiniLocale.setInstance(new MiniLocaleNew());
         super.onLoad();
@@ -153,6 +159,10 @@ public final class ElementGacha extends PaperPlatform {
 
     @Override
     public void onDisable() {
+        if (diApplication != null) {
+            diApplication.get(ru.cwcode.soul_krt.elementcraft.elementgacha.service.SQLService.class)
+                .ifPresent(ru.cwcode.soul_krt.elementcraft.elementgacha.service.SQLService::close);
+        }
         RewardIntegration.clear();
         super.onDisable();
     }
