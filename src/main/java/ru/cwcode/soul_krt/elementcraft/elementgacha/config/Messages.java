@@ -9,6 +9,8 @@ import ru.cwcode.tkach.minedi.common.cwcode.config.ReloadableYmlConfig;
 public class Messages extends ReloadableYmlConfig {
     public Message no_sparks = new Message("Чтобы покрутить, нужно <sparks> искр");
 
+    public Message database_error = new Message("Не удалось завершить открытие. Сообщите администратору время и название кейса.");
+
     public Message no_keys = new Message("Чтобы покрутить, нужен ключ");
 
     public Message no_available_rewards = new Message("Наград осталось в кейсе: <count>");

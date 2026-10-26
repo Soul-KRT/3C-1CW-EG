@@ -36,6 +36,8 @@ import java.util.stream.Collectors;
 @Service
 public class SpinService implements Listener {
     private final Map<String, Map<String, List<SpinHistory>>> spinsHistoryCache = new ConcurrentHashMap<>();
+    private final Set<UUID> activeOpeners = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, Long> historyGeneration = new ConcurrentHashMap<>();
     private final Map<String, Map<String, Pity>> spinsCache = new ConcurrentHashMap<>();
     private SpinSqlService spinSqlService;
     private SparkService sparkService;
@@ -63,7 +65,10 @@ public class SpinService implements Listener {
     }
 
     public void updateSpinsCache(Player player) {
-        spinSqlService.getSpinsByCases(player.getName()).thenAccept(spinsByCase -> {
+        long generation = historyGeneration.getOrDefault(player.getUniqueId(), 0L);
+        spinSqlService.getSpinsByCases(player.getName()).thenCompose(spinsByCase -> onMain(() -> {
+            if (!player.isOnline() || activeOpeners.contains(player.getUniqueId()) ||
+                generation != historyGeneration.getOrDefault(player.getUniqueId(), 0L)) return null;
             spinsByCase.forEach((caseName, spinHistory) -> caseRepository.get(caseName).ifPresent(caseInst -> {
                 Pity pity = computePityFromHistory(caseInst, spinHistory.stream().map(SpinHistory::rewardName).toList());
                 spinsHistoryCache.computeIfAbsent(player.getName(), __ -> new ConcurrentHashMap<>())
@@ -71,6 +76,10 @@ public class SpinService implements Listener {
                 spinsCache.computeIfAbsent(player.getName(), __ -> new ConcurrentHashMap<>())
                           .put(caseName, pity);
             }));
+            return null;
+        })).exceptionally(failure -> {
+            elementGacha.getLogger().log(java.util.logging.Level.SEVERE, "Failed to load spin history for " + player.getName(), failure);
+            return null;
         });
     }
 
@@ -89,6 +98,7 @@ public class SpinService implements Listener {
 
     @EventHandler
     void onQuit(PlayerQuitEvent event) {
+        historyGeneration.merge(event.getPlayer().getUniqueId(), 1L, Long::sum);
         spinsHistoryCache.remove(event.getPlayer().getName());
         spinsCache.remove(event.getPlayer().getName());
     }
@@ -120,78 +130,95 @@ public class SpinService implements Listener {
 
     private void spin(Player player, Case caseImpl, Block caseBlock, int spinsCount) {
         SpinCost cost = SpinCost.of(caseImpl, spinsCount);
-
-        if (!hasEnoughResources(player, caseImpl, cost)) return;
-
+        if (caseImpl.isLocked(player) || !hasEnoughResources(player, caseImpl, cost)) return;
+        if (!activeOpeners.add(player.getUniqueId())) return;
+        historyGeneration.merge(player.getUniqueId(), 1L, Long::sum);
         caseImpl.lock(player);
 
-        spinSqlService.getSpins(player, caseImpl)
-                      .thenCompose(spinHistory -> {
-                          PreparedSpin prepared = prepareSpin(player, caseImpl, spinsCount, spinHistory);
-                          if (prepared == null) {
-                              caseImpl.unlock(player);
-                              return CompletableFuture.completedFuture(null);
-                          }
+        spinSqlService.getSpinsByCases(player.getName())
+            .thenCompose(history -> onMain(() -> {
+                if (!player.isOnline()) throw new IllegalStateException("Player left before payment");
+                List<SpinHistory> selected = history.getOrDefault(caseImpl.getKey(), List.of());
+                spinsHistoryCache.computeIfAbsent(player.getName(), ignored -> new ConcurrentHashMap<>())
+                    .put(caseImpl.getKey(), new ArrayList<>(selected));
+                return prepareSpin(player, caseImpl, spinsCount, selected.stream().map(SpinHistory::rewardName).toList());
+            }))
+            .thenCompose(prepared -> {
+                if (prepared == null) return CompletableFuture.completedFuture(null);
+                long date = System.currentTimeMillis() + additionalDays * 86_400_000L;
+                return SpinWorkflow.run(
+                    () -> takePayment(player, caseImpl, cost),
+                    () -> onMain(() -> animationService.run(player, caseBlock))
+                        .thenCompose(java.util.function.Function.identity())
+                        .thenCompose(ignored -> spinSqlService.insertSpinSession(player, caseImpl, prepared.rewards(), date)),
+                    sessionId -> onMain(() -> {
+                        deliver(player, caseImpl, prepared, date);
+                        return null;
+                    }),
+                    () -> refundPayment(player, caseImpl, cost));
+            })
+            .whenComplete((ignored, failure) -> onMain(() -> {
+                try {
+                    if (failure != null) {
+                        elementGacha.getLogger().log(java.util.logging.Level.SEVERE,
+                            "Case opening failed for " + player.getName() + " / " + caseImpl.getKey(), failure);
+                        if (player.isOnline()) messages.database_error.send(player);
+                    }
+                } finally {
+                    caseImpl.unlock(player);
+                    activeOpeners.remove(player.getUniqueId());
+                }
+                return null;
+            }));
+    }
 
-                          return takePayment(player, caseImpl, cost)
-                              .thenCompose(paid -> {
-                                  if (!paid) {
-                                      caseImpl.unlock(player);
-                                      return CompletableFuture.completedFuture(null);
-                                  }
+    private void deliver(Player player, Case caseImpl, PreparedSpin prepared, long date) {
+        if (!player.isOnline()) throw new IllegalStateException("History committed but player disconnected; reconcile reward delivery manually");
+        List<RewardIngredient> ingredients = new ArrayList<>();
+        Set<String> unique = prepared.uniqueRewards();
+        List<Reward> sorted = new ArrayList<>(prepared.rewards());
+        sorted.sort(Comparator.comparingInt(reward -> reward.getType().ordinal()));
+        for (Reward reward : sorted) {
+            boolean repeat = unique.contains(reward.getKey());
+            ingredients.add(new RewardIngredient(player, reward, repeat));
+            reward.give(player, repeat);
+            unique.add(reward.getKey());
+        }
+        menuManager.open(new RewardsMenu(ingredients), player);
+        List<SpinHistory> latest = new ArrayList<>();
+        for (int i = prepared.rewards().size() - 1; i >= 0; i--) {
+            latest.add(new SpinHistory(caseImpl.getKey(), prepared.rewards().get(i).getKey(), date));
+        }
+        Map<String, List<SpinHistory>> byCase = spinsHistoryCache.computeIfAbsent(player.getName(), ignored -> new ConcurrentHashMap<>());
+        latest.addAll(byCase.getOrDefault(caseImpl.getKey(), List.of()));
+        byCase.put(caseImpl.getKey(), latest);
+        spinsCache.computeIfAbsent(player.getName(), ignored -> new ConcurrentHashMap<>()).put(caseImpl.getKey(), prepared.pityAfter());
+        new CaseOpenEvent(player, caseImpl, prepared.rewards()).callEvent();
+    }
 
-                                  return animationService.run(player, caseBlock)
-                                                         .thenRun(() -> {
-                                                             long date = System.currentTimeMillis() + additionalDays * 24L * 60L * 60L * 1000L;
-                                                             spinSqlService.insertSpins(player, caseImpl, prepared.rewards(), date);
+    private CompletableFuture<Boolean> refundPayment(Player player, Case caseImpl, SpinCost cost) {
+        CompletableFuture<Boolean> refund = caseImpl.isRequireKey()
+            ? keyService.giveKeys(player, caseImpl, cost.keys())
+            : sparkService.giveSparks(player, cost.sparks(), "GachaRollback:" + caseImpl.getKey());
+        return refund.whenComplete((success, failure) -> {
+            if (failure != null || !Boolean.TRUE.equals(success)) {
+                elementGacha.getLogger().severe("PAYMENT REFUND FAILED: player=" + player.getName() +
+                    ", case=" + caseImpl.getKey() + ", keys=" + cost.keys() + ", sparks=" + cost.sparks());
+            }
+        });
+    }
 
-                                                             Bukkit.getScheduler().runTask(elementGacha, () -> {
-                                                                 List<RewardIngredient> rewardIngredients = new ArrayList<>();
-
-                                                                 Set<String> uniqueRewards = prepared.uniqueRewards();
-
-                                                                 List<Reward> sortedRewards = new ArrayList<>(prepared.rewards());
-                                                                 sortedRewards.sort(Comparator.comparingInt(x -> x.getType().ordinal()));
-
-                                                                 for (Reward reward : sortedRewards) {
-                                                                     boolean repeat = uniqueRewards.contains(reward.getKey());
-
-                                                                     rewardIngredients.add(new RewardIngredient(player, reward, repeat));
-
-                                                                     reward.give(player, repeat);
-
-                                                                     uniqueRewards.add(reward.getKey());
-                                                                 }
-
-                                                                 menuManager.open(new RewardsMenu(rewardIngredients), player);
-
-
-                                                                 spinsHistoryCache.computeIfAbsent(player.getName(), __ -> new ConcurrentHashMap<>())
-                                                                                  .computeIfAbsent(caseImpl.getKey(), __ -> new ArrayList<>())
-                                                                                  .addAll(
-                                                                                      prepared.rewards.stream()
-                                                                                                      .map(reward -> new SpinHistory(
-                                                                                                          caseImpl.getKey(),
-                                                                                                          reward.getName(),
-                                                                                                          date)
-                                                                                                      )
-                                                                                                      .toList()
-                                                                                  );
-                                                                 spinsCache.computeIfAbsent(player.getName(), __ -> new ConcurrentHashMap<>())
-                                                                           .put(caseImpl.getKey(), prepared.pityAfter());
-
-                                                                 new CaseOpenEvent(player, caseImpl, prepared.rewards()).callEvent();
-                                                                 caseImpl.unlock(player);
-                                                             });
-                                                         });
-                              });
-                      })
-                      .exceptionally(throwable -> {
-                          caseImpl.unlock(player);
-                          System.out.println(throwable.getMessage());
-                          throwable.printStackTrace();
-                          return null;
-                      });
+    private <T> CompletableFuture<T> onMain(java.util.function.Supplier<T> action) {
+        CompletableFuture<T> result = new CompletableFuture<>();
+        Runnable task = () -> {
+            try { result.complete(action.get()); }
+            catch (Throwable failure) { result.completeExceptionally(failure); }
+        };
+        try {
+            if (Bukkit.isPrimaryThread()) task.run();
+            else Bukkit.getScheduler().runTask(elementGacha, task);
+        } catch (Throwable failure) { result.completeExceptionally(failure); }
+        return result;
     }
 
     private boolean hasEnoughResources(Player player, Case caseImpl, SpinCost cost) {
@@ -217,7 +244,7 @@ public class SpinService implements Listener {
         if (caseImpl.isRequireKey()) {
             return keyService.takeKeys(player, caseImpl, cost.keys()).thenApply(keysTaken -> {
                 if (!keysTaken) {
-                    messages.no_keys.send(player);
+                    onMain(() -> { messages.no_keys.send(player); return null; });
                 }
                 return keysTaken;
             });
@@ -227,7 +254,7 @@ public class SpinService implements Listener {
             .takeSparks(player, cost.sparks(), "Gacha:%s".formatted(caseImpl.getKey()))
             .thenApply(sparksTaken -> {
                 if (!sparksTaken) {
-                    messages.no_sparks.send(player, Placeholder.add("sparks", cost.sparks()));
+                    onMain(() -> { messages.no_sparks.send(player, Placeholder.add("sparks", cost.sparks())); return null; });
                 }
                 return sparksTaken;
             });

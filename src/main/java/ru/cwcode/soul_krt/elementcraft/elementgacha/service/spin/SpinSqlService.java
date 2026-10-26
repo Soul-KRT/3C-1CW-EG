@@ -1,197 +1,152 @@
 package ru.cwcode.soul_krt.elementcraft.elementgacha.service.spin;
 
-import lombok.extern.java.Log;
-import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import ru.cwcode.soul_krt.elementcraft.elementgacha.data.Case;
 import ru.cwcode.soul_krt.elementcraft.elementgacha.data.Reward;
 import ru.cwcode.soul_krt.elementcraft.elementgacha.data.SpinHistory;
 import ru.cwcode.soul_krt.elementcraft.elementgacha.service.SQLService;
 import ru.cwcode.tkach.minedi.annotation.Service;
-
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
+import javax.sql.DataSource;
+import java.sql.*;
+import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
-@Log
 @Service
 public class SpinSqlService {
     private SQLService sqlService;
+    private final DataSource suppliedDataSource;
+    private SpinSqlService() { suppliedDataSource = null; }
+    SpinSqlService(DataSource dataSource) { suppliedDataSource = Objects.requireNonNull(dataSource); }
+    private DataSource dataSource() { return suppliedDataSource != null ? suppliedDataSource : sqlService.getDataSource(); }
+    public boolean isConnected() { return suppliedDataSource != null || sqlService.isConnected(); }
 
-    private SpinSqlService() {
-    }
-
-    public boolean isConnected() {
-        return sqlService.isConnected();
-    }
-
-    public CompletableFuture<Boolean> hasReward(String nickname, String caseImpl, String reward) {
+    public CompletableFuture<Boolean> hasReward(String nickname, String caseName, String reward) {
         return CompletableFuture.supplyAsync(() -> {
-            String sql = "SELECT * FROM `spins` WHERE `nickname` = ? AND `case_name` = ? AND `reward` = ? LIMIT 1;";
-            try (Connection connection = sqlService.getDataSource().getConnection();
-                 PreparedStatement statement = connection.prepareStatement(sql)) {
-
-                statement.setString(1, nickname.toLowerCase());
-                statement.setString(2, caseImpl);
+            String sql = "SELECT 1 FROM spin_sessions ss JOIN spins s ON s.session_id=ss.id " +
+                         "WHERE ss.nickname=? AND ss.case_name=? AND s.reward=? LIMIT 1";
+            try (Connection connection = dataSource().getConnection(); PreparedStatement statement = connection.prepareStatement(sql)) {
+                statement.setString(1, nickname.toLowerCase(Locale.ROOT));
+                statement.setString(2, caseName);
                 statement.setString(3, reward);
-
-                ResultSet keysEntries = statement.executeQuery();
-
-                return keysEntries.next();
-            } catch (Exception e) {
-                Bukkit.getConsoleSender().sendMessage("§cНе удалось получить данные о наличии награды игрока §4" + nickname);
-                Bukkit.getConsoleSender().sendMessage("§c----------------------------------------------------------------");
-                Bukkit.getConsoleSender().sendMessage(e.getMessage());
-            }
-
-            return false;
+                try (ResultSet rows = statement.executeQuery()) { return rows.next(); }
+            } catch (SQLException exception) { throw new CompletionException(exception); }
         });
     }
-
     public CompletableFuture<Boolean> hasReward(String nickname, Case caseImpl, Reward reward) {
         return hasReward(nickname, caseImpl.getKey(), reward.getKey());
     }
-
     public CompletableFuture<Boolean> hasReward(Player player, Case caseImpl, Reward reward) {
         return hasReward(player.getName(), caseImpl, reward);
     }
-
-    public CompletableFuture<List<String>> getSpins(String nickname, String caseImpl) {
+    public CompletableFuture<List<String>> getSpins(String nickname, String caseName) {
         return CompletableFuture.supplyAsync(() -> {
-            List<String> spins = new ArrayList<>();
-
-            String sql = "SELECT * FROM `spins` WHERE `nickname` = ? AND `case_name` = ? ORDER BY `id` DESC;";
-            try (Connection connection = sqlService.getDataSource().getConnection();
-                 PreparedStatement statement = connection.prepareStatement(sql)) {
-
-                statement.setString(1, nickname.toLowerCase());
-                statement.setString(2, caseImpl);
-
-                ResultSet spinsSet = statement.executeQuery();
-
-                while (spinsSet.next()) {
-                    String reward = spinsSet.getString("reward");
-                    spins.add(reward);
-                }
-            } catch (Exception e) {
-                Bukkit.getConsoleSender().sendMessage("§cНе удалось получить данные о крутках игрока §4" + nickname);
-                Bukkit.getConsoleSender().sendMessage("§c----------------------------------------------------------------");
-                Bukkit.getConsoleSender().sendMessage(e.getMessage());
-            }
-
-            return spins;
+            String sql = "SELECT s.reward FROM spin_sessions ss JOIN spins s ON s.session_id=ss.id " +
+                         "WHERE ss.nickname=? AND ss.case_name=? ORDER BY s.id DESC";
+            try (Connection connection = dataSource().getConnection(); PreparedStatement statement = connection.prepareStatement(sql)) {
+                statement.setString(1, nickname.toLowerCase(Locale.ROOT));
+                statement.setString(2, caseName);
+                List<String> rewards = new ArrayList<>();
+                try (ResultSet rows = statement.executeQuery()) { while (rows.next()) rewards.add(rows.getString(1)); }
+                return rewards;
+            } catch (SQLException exception) { throw new CompletionException(exception); }
         });
     }
-
-    public CompletableFuture<Map<String, List<SpinHistory>>> getSpinsByCases(String nickname) {
-        return CompletableFuture.supplyAsync(() -> {
-            Map<String, List<SpinHistory>> result = new LinkedHashMap<>();
-
-            String sql = "SELECT `case_name`, `reward`, `date` " +
-                         "FROM `spins` " +
-                         "WHERE `nickname` = ? " +
-                         "ORDER BY `id` DESC;";
-
-            try (Connection connection = sqlService.getDataSource().getConnection();
-                 PreparedStatement statement = connection.prepareStatement(sql)) {
-
-                statement.setString(1, nickname.toLowerCase());
-
-                try (ResultSet rs = statement.executeQuery()) {
-                    while (rs.next()) {
-                        String caseName = rs.getString("case_name");
-                        String reward = rs.getString("reward");
-                        long date = rs.getLong("date");
-
-                        SpinHistory spinHistory = new SpinHistory(caseName, reward, date);
-                        result.computeIfAbsent(caseName, k -> new ArrayList<>()).add(spinHistory);
-                    }
-                }
-
-            } catch (Exception e) {
-                Bukkit.getConsoleSender().sendMessage("§cНе удалось получить данные о крутках игрока §4" + nickname);
-                Bukkit.getConsoleSender().sendMessage("§c----------------------------------------------------------------");
-                Bukkit.getConsoleSender().sendMessage(String.valueOf(e.getMessage()));
-            }
-
-            return result;
-        });
-    }
-
-
     public CompletableFuture<List<String>> getSpins(Player player, Case caseImpl) {
         return getSpins(player.getName(), caseImpl.getKey());
     }
-
-    public void insertSpins(String nickname, String caseImpl, List<String> rewards, long date) {
-        CompletableFuture.runAsync(() -> {
-            String sql = "INSERT INTO `spins` (`nickname`, `case_name`, `reward`, `date`) VALUES (?,?,?,?);";
-            try (Connection connection = sqlService.getDataSource().getConnection();
-                 PreparedStatement statement = connection.prepareStatement(sql)) {
-
-                for (String reward : rewards) {
-                    statement.setString(1, nickname.toLowerCase());
-                    statement.setString(2, caseImpl);
-                    statement.setString(3, reward);
-                    statement.setLong(4, date);
-                    statement.addBatch();
+    public CompletableFuture<Map<String, List<SpinHistory>>> getSpinsByCases(String nickname) {
+        return CompletableFuture.supplyAsync(() -> {
+            String sql = "SELECT ss.case_name, s.reward, ss.date FROM spin_sessions ss " +
+                         "JOIN spins s ON s.session_id=ss.id WHERE ss.nickname=? ORDER BY s.id DESC";
+            try (Connection connection = dataSource().getConnection(); PreparedStatement statement = connection.prepareStatement(sql)) {
+                statement.setString(1, nickname.toLowerCase(Locale.ROOT));
+                Map<String, List<SpinHistory>> result = new LinkedHashMap<>();
+                try (ResultSet rows = statement.executeQuery()) {
+                    while (rows.next()) {
+                        String caseName = rows.getString("case_name");
+                        result.computeIfAbsent(caseName, ignored -> new ArrayList<>())
+                            .add(new SpinHistory(caseName, rows.getString("reward"), rows.getLong("date")));
+                    }
                 }
-
-                statement.executeBatch();
-            } catch (Exception e) {
-                Bukkit.getConsoleSender().sendMessage("§cНе удалось занести данные о крутках игрока §4" + nickname);
-                Bukkit.getConsoleSender().sendMessage("§c----------------------------------------------------------------");
-                Bukkit.getConsoleSender().sendMessage(e.getMessage());
-            }
+                return result;
+            } catch (SQLException exception) { throw new CompletionException(exception); }
         });
     }
 
-    public void insertSpins(String nickname, Case caseImpl, List<Reward> rewards, long date) {
-        insertSpins(nickname, caseImpl.getKey(), rewards.stream().map(Reward::getKey).toList(), date);
-    }
-
-    public void insertSpins(Player player, Case caseImpl, List<Reward> rewards, long date) {
-        insertSpins(player.getName(), caseImpl, rewards, date);
-    }
-
-    public void insertSpins(Player player, Case caseImpl, List<Reward> rewards) {
-        insertSpins(player, caseImpl, rewards, System.currentTimeMillis());
-    }
-
-    public void insertSpin(String nickname, String caseImpl, String reward, long date) {
-        CompletableFuture.runAsync(() -> {
-            String sql = "INSERT INTO `spins` (`nickname`, `case_name`, `reward`, `date`) VALUES (?,?,?,?);";
-            try (Connection connection = sqlService.getDataSource().getConnection();
-                 PreparedStatement statement = connection.prepareStatement(sql)) {
-
-                statement.setString(1, nickname.toLowerCase());
-                statement.setString(2, caseImpl);
-                statement.setString(3, reward);
-                statement.setLong(4, date);
-
-                statement.executeUpdate();
-            } catch (Exception e) {
-                Bukkit.getConsoleSender().sendMessage("§cНе удалось занести данные о крутке игрока §4" + nickname);
-                Bukkit.getConsoleSender().sendMessage("§c----------------------------------------------------------------");
-                Bukkit.getConsoleSender().sendMessage(e.getMessage());
-            }
+    public CompletableFuture<Long> insertSpinSession(String nickname, String caseName, List<String> rewards, long date) {
+        List<String> snapshot = List.copyOf(rewards);
+        if (snapshot.size() != 1 && snapshot.size() != 10) throw new IllegalArgumentException("Expected x1 or x10");
+        if (nickname == null || nickname.isBlank() || nickname.length() > 32 || caseName == null || caseName.isBlank() || caseName.length() > 128)
+            throw new IllegalArgumentException("Invalid player or case key");
+        if (snapshot.stream().anyMatch(reward -> reward.isBlank() || reward.length() > 128))
+            throw new IllegalArgumentException("Invalid reward key");
+        return CompletableFuture.supplyAsync(() -> {
+            try (Connection connection = dataSource().getConnection()) {
+                connection.setAutoCommit(false);
+                try {
+                    long sessionId;
+                    try (PreparedStatement session = connection.prepareStatement(
+                            "INSERT INTO spin_sessions (nickname,case_name,spin_count,date) VALUES (?,?,?,?)", Statement.RETURN_GENERATED_KEYS)) {
+                        session.setString(1, nickname.toLowerCase(Locale.ROOT));
+                        session.setString(2, caseName);
+                        session.setInt(3, snapshot.size());
+                        session.setLong(4, date);
+                        if (session.executeUpdate() != 1) throw new SQLException("Session was not inserted");
+                        try (ResultSet keys = session.getGeneratedKeys()) {
+                            if (!keys.next()) throw new SQLException("Missing generated session ID");
+                            sessionId = keys.getLong(1);
+                        }
+                    }
+                    try (PreparedStatement spin = connection.prepareStatement(
+                            "INSERT INTO spins (session_id,reward,position) VALUES (?,?,?)")) {
+                        for (int i = 0; i < snapshot.size(); i++) {
+                            spin.setLong(1, sessionId);
+                            spin.setString(2, snapshot.get(i));
+                            spin.setInt(3, i + 1);
+                            spin.addBatch();
+                        }
+                        int[] inserted = spin.executeBatch();
+                        if (inserted.length != snapshot.size()) throw new SQLException("Incomplete spin batch");
+                        for (int count : inserted) {
+                            if (count != 1 && count != Statement.SUCCESS_NO_INFO) throw new SQLException("Failed spin batch entry");
+                        }
+                    }
+                    connection.commit();
+                    return sessionId;
+                } catch (SQLException | RuntimeException exception) {
+                    try { connection.rollback(); } catch (SQLException rollback) { exception.addSuppressed(rollback); }
+                    throw exception;
+                }
+            } catch (SQLException exception) { throw new CompletionException(exception); }
         });
     }
-
-    public void insertSpin(String nickname, Case caseImpl, Reward reward, long date) {
-        insertSpin(nickname, caseImpl.getKey(), reward.getKey(), date);
+    public CompletableFuture<Long> insertSpinSession(Player player, Case caseImpl, List<Reward> rewards, long date) {
+        return insertSpinSession(player.getName(), caseImpl.getKey(), rewards.stream().map(Reward::getKey).toList(), date);
     }
-
-    public void insertSpin(Player player, Case caseImpl, Reward reward, long date) {
-        insertSpin(player.getName(), caseImpl, reward, date);
+    /** Compatibility entry points still create a complete session and expose its completion. */
+    public CompletableFuture<Long> insertSpins(String nickname, String caseName, List<String> rewards, long date) {
+        return insertSpinSession(nickname, caseName, rewards, date);
     }
-
-    public void insertSpin(Player player, Case caseImpl, Reward reward) {
-        insertSpin(player, caseImpl, reward, System.currentTimeMillis());
+    public CompletableFuture<Long> insertSpins(String nickname, Case caseImpl, List<Reward> rewards, long date) {
+        return insertSpinSession(nickname, caseImpl.getKey(), rewards.stream().map(Reward::getKey).toList(), date);
+    }
+    public CompletableFuture<Long> insertSpins(Player player, Case caseImpl, List<Reward> rewards, long date) {
+        return insertSpinSession(player, caseImpl, rewards, date);
+    }
+    public CompletableFuture<Long> insertSpins(Player player, Case caseImpl, List<Reward> rewards) {
+        return insertSpinSession(player, caseImpl, rewards, System.currentTimeMillis());
+    }
+    public CompletableFuture<Long> insertSpin(String nickname, String caseName, String reward, long date) {
+        return insertSpinSession(nickname, caseName, List.of(reward), date);
+    }
+    public CompletableFuture<Long> insertSpin(String nickname, Case caseImpl, Reward reward, long date) {
+        return insertSpin(nickname, caseImpl.getKey(), reward.getKey(), date);
+    }
+    public CompletableFuture<Long> insertSpin(Player player, Case caseImpl, Reward reward, long date) {
+        return insertSpin(player.getName(), caseImpl, reward, date);
+    }
+    public CompletableFuture<Long> insertSpin(Player player, Case caseImpl, Reward reward) {
+        return insertSpin(player, caseImpl, reward, System.currentTimeMillis());
     }
 }
