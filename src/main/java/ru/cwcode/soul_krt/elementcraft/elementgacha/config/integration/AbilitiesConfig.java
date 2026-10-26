@@ -1,6 +1,5 @@
 package ru.cwcode.soul_krt.elementcraft.elementgacha.config.integration;
 
-import com.projectkorra.projectkorra.ability.Ability;
 import lombok.Getter;
 import ru.cwcode.soul_krt.elementcraft.elementgacha.data.RewardRarity;
 import ru.cwcode.tkach.config.relocate.com.fasterxml.jackson.annotation.JsonProperty;
@@ -100,25 +99,16 @@ public class AbilitiesConfig extends ReloadableYmlConfig {
     return getRaritySting(getAbilityRarity(abilityName));
   }
 
-  public String getRaritySting(Ability ability) {
-    return getRaritySting(ability.getName());
-  }
 
   public RewardRarity getAbilityRarity(String abilityName) {
     return abilityRarity.getOrDefault(abilityName, RewardRarity.COMMON);
   }
 
-  public RewardRarity getAbilityRarity(Ability ability) {
-    return getAbilityRarity(ability.getName());
-  }
 
   public boolean hasRarity(String abilityName) {
     return abilityRarity.containsKey(abilityName);
   }
 
-  public boolean hasRarity(Ability ability) {
-    return hasRarity(ability.getName());
-  }
 
   @Override
   public boolean saveAllEnabled() {

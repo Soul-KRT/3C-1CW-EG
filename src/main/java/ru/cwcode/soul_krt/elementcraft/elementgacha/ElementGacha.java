@@ -1,9 +1,7 @@
 package ru.cwcode.soul_krt.elementcraft.elementgacha;
 
-import com.projectkorra.projectkorra.upgrade.UpgradeEconomy;
-import net.milkbowl.vault.economy.Economy;
 import org.bukkit.Bukkit;
-import org.bukkit.plugin.ServicePriority;
+import ru.cwcode.soul_krt.elementcraft.elementgacha.integration.RewardIntegration;
 import ru.cwcode.commands.ArgumentSet;
 import ru.cwcode.commands.Command;
 import ru.cwcode.commands.arguments.basic.IntegerArg;
@@ -23,7 +21,6 @@ import ru.cwcode.soul_krt.elementcraft.elementgacha.command.key.executors.KeyTak
 import ru.cwcode.soul_krt.elementcraft.elementgacha.command.spark.executor.SparkGiveCommand;
 import ru.cwcode.soul_krt.elementcraft.elementgacha.command.spark.executor.SparkInfoCommand;
 import ru.cwcode.soul_krt.elementcraft.elementgacha.command.spark.executor.SparkTakeCommand;
-import ru.cwcode.soul_krt.elementcraft.elementgacha.integration.korra.UpgradeEconomySparks;
 import ru.cwcode.tkach.locale.paper.modern.MiniLocaleNew;
 import ru.cwcode.tkach.locale.platform.MiniLocale;
 import ru.cwcode.tkach.minedi.extension.paper.PaperPlatform;
@@ -41,11 +38,10 @@ public final class ElementGacha extends PaperPlatform {
     @Override
     public void onEnable() {
         diApplication.getContainer().registerSingleton(RefreshMenu.getManager(this), MenuManager.class);
-        diApplication.register(Bukkit.getServicesManager().getRegistration(Economy.class).getProvider(), Economy.class);
-
-        Bukkit.getServicesManager().register(UpgradeEconomy.class, new UpgradeEconomySparks(), this, ServicePriority.Normal);
+        RewardIntegration.initialize(this);
 
         super.onEnable();
+        RewardIntegration.registerEconomy(this);
 
         new Command("elementgacha", "$")
             .subCommands(
@@ -157,7 +153,7 @@ public final class ElementGacha extends PaperPlatform {
 
     @Override
     public void onDisable() {
-        // Plugin shutdown logic
+        RewardIntegration.clear();
         super.onDisable();
     }
 }

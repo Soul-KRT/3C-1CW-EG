@@ -33,20 +33,7 @@ public class RewardRepository extends YmlRepository<String, Reward> {
         );
         put(reward.getKey(), reward);
 
-        ElementReward elementReward = new ElementReward(
-            "test-element-reward",
-            RewardRarity.LEGENDARY,
-            "",
-            Collections.emptySet(),
-            new ItemData(Material.DIAMOND, new Message("element reward"), new MessageArr(""), 0),
-            new ItemData(Material.DIAMOND, new Message("element reward"), new MessageArr(""), 0),
-            new ItemData(Material.DIAMOND, new Message("element reward"), new MessageArr(""), 0),
-            500,
-            List.of("testgive <player>"),
-            List.of("testgiverepeat <player>"),
-            true
-        );
-        put(reward.getKey(), elementReward);
+
     }
 
     @Override

@@ -1,12 +1,12 @@
 name: ElementGacha
-version: 1.0.0
+version: ${version}
 api-version: 1.16
 main: ru.cwcode.soul_krt.elementcraft.elementgacha.ElementGacha
 prefix: ElementGacha
 website: https://cwcode.ru/
 author: Soul_KRT
-depend: [ MineDI, RefreshMenu, Vault, ProjectKorra ]
-softdepend: [ DecentHolograms ]
+depend: [ MineDI, RefreshMenu, CWUtils, PaperConfig ]
+softdepend: [ ElementCraft, ElementCommons, ProjectKorra, DecentHolograms ]
 commands:
   elementgacha:
     aliases: [ egacha, gacha ]

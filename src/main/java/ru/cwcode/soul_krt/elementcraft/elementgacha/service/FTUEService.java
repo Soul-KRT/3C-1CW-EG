@@ -150,6 +150,7 @@ public class FTUEService implements Listener {
 
     @EventHandler
     void onGachaCaseOpen(RewardRandomEvent event) {
+        if (!ru.cwcode.soul_krt.elementcraft.elementgacha.integration.RewardIntegration.isAvailable()) return;
         Player player = event.getPlayer();
         Case caseImpl = event.getCaseImpl();
 

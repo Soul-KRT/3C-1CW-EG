@@ -8,9 +8,9 @@ import ru.cwcode.tkach.minedi.common.cwcode.config.Config;
 @Config(path = "config/sql")
 public class SQLConfig extends YmlConfig {
 
-    private String url = "jdbc:mysql://localhost:3306/elementcraft?useUnicode=true&characterEncoding=utf8&autoReconnect=true";
-    private String username = "admin";
-    private String password = "admin";
+    private String url = "jdbc:mysql://localhost:3306/element_gacha?useUnicode=true&characterEncoding=UTF-8";
+    private String username = "element_gacha";
+    private String password = "";
     private int timeout = 3000;
     private int maxPoolSize = 5;
 
