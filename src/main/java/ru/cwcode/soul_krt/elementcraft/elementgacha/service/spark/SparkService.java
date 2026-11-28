@@ -4,18 +4,20 @@ import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.entity.Player;
 import ru.cwcode.cwutils.scheduler.annotationRepeatable.Repeat;
+import ru.cwcode.soul_krt.elementcraft.elementgacha.service.SQLService;
 import ru.cwcode.tkach.minedi.annotation.Service;
 import ru.cwcode.tkach.minedi.extension.paper.placeholder.Placeholder;
 
-import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class SparkService {
     private SparkSqlService sparkSqlService;
+    private SQLService sqlService;
 
-    private Map<String, Integer> sparksCache = new HashMap<>();
+    private volatile Map<String, Integer> sparksCache = new ConcurrentHashMap<>();
 
     private SparkService() {
     }
@@ -23,14 +25,11 @@ public class SparkService {
     @Repeat(async = true, delay = 20L)
     private void updateCache() {
         if (!sparkSqlService.isConnected()) return;
-        sparksCache = sparkSqlService.getSparks(Bukkit.getOnlinePlayers());
+        sparksCache = new ConcurrentHashMap<>(sparkSqlService.getSparks(Bukkit.getOnlinePlayers()));
     }
 
-    private void updateCachedSparks(String player, int sparks) {
-        String key = player.toLowerCase();
-        if (!sparksCache.containsKey(key)) return;
-
-        sparksCache.put(key, sparks);
+    private void updateCachedSparks(String player, int delta) {
+        sparksCache.computeIfPresent(player.toLowerCase(), (name, sparks) -> sparks + delta);
     }
 
     public int getCachedSparks(String player) {
@@ -44,7 +43,7 @@ public class SparkService {
 
     public CompletableFuture<Integer> getSparks(String player) {
         String key = player.toLowerCase();
-        return CompletableFuture.supplyAsync(() -> sparkSqlService.getSparks(key));
+        return CompletableFuture.supplyAsync(() -> sparkSqlService.getSparks(key), sqlService.getExecutor());
     }
 
     public CompletableFuture<Integer> getSparks(Player player) {
@@ -55,10 +54,10 @@ public class SparkService {
         String key = player.toLowerCase();
         return CompletableFuture.supplyAsync(() -> {
             boolean isGaven = sparkSqlService.giveSparks(key, amount, reason);
-            if (isGaven) updateCachedSparks(player, getCachedSparks(player) + amount);
+            if (isGaven) updateCachedSparks(player, amount);
 
             return isGaven;
-        });
+        }, sqlService.getExecutor());
     }
 
     public CompletableFuture<Boolean> giveSparks(Player player, int amount, String reason) {
@@ -69,10 +68,10 @@ public class SparkService {
         String key = player.toLowerCase();
         return CompletableFuture.supplyAsync(() -> {
             boolean isTaken = sparkSqlService.takeSparks(key, amount, reason);
-            if (isTaken) updateCachedSparks(player, getCachedSparks(player) - amount);
+            if (isTaken) updateCachedSparks(player, -amount);
 
             return isTaken;
-        });
+        }, sqlService.getExecutor());
     }
 
     public CompletableFuture<Boolean> takeSparks(Player player, int amount, String reason) {

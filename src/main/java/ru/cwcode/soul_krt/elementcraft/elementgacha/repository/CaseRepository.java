@@ -21,7 +21,7 @@ public class CaseRepository extends YmlRepository<String, Case> {
     private CaseRepository() {
         Case caseImpl = new Case(
             "test",
-            Set.of("test"),
+            Set.of("test-reward"),
             Map.of(RewardRarity.LEGENDARY, 0.6, RewardRarity.MYTHICAL, 5.1, RewardRarity.COMMON, 94.3),
             100,
             1000,

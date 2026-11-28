@@ -161,7 +161,7 @@ public final class ElementGacha extends PaperPlatform {
     public void onDisable() {
         if (diApplication != null) {
             diApplication.get(ru.cwcode.soul_krt.elementcraft.elementgacha.service.SQLService.class)
-                .ifPresent(ru.cwcode.soul_krt.elementcraft.elementgacha.service.SQLService::close);
+                .ifPresent(ru.cwcode.soul_krt.elementcraft.elementgacha.service.SQLService::shutdown);
         }
         RewardIntegration.clear();
         super.onDisable();

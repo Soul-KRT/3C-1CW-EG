@@ -37,7 +37,7 @@ import java.util.stream.Collectors;
 public class SpinService implements Listener {
     private final Map<String, Map<String, List<SpinHistory>>> spinsHistoryCache = new ConcurrentHashMap<>();
     private final Set<UUID> activeOpeners = ConcurrentHashMap.newKeySet();
-    private final Map<UUID, Long> historyGeneration = new ConcurrentHashMap<>();
+    private final Map<UUID, Object> historyGeneration = new ConcurrentHashMap<>();
     private final Map<String, Map<String, Pity>> spinsCache = new ConcurrentHashMap<>();
     private SpinSqlService spinSqlService;
     private SparkService sparkService;
@@ -65,10 +65,11 @@ public class SpinService implements Listener {
     }
 
     public void updateSpinsCache(Player player) {
-        long generation = historyGeneration.getOrDefault(player.getUniqueId(), 0L);
+        Object generation = new Object();
+        historyGeneration.put(player.getUniqueId(), generation);
         spinSqlService.getSpinsByCases(player.getName()).thenCompose(spinsByCase -> onMain(() -> {
             if (!player.isOnline() || activeOpeners.contains(player.getUniqueId()) ||
-                generation != historyGeneration.getOrDefault(player.getUniqueId(), 0L)) return null;
+                generation != historyGeneration.get(player.getUniqueId())) return null;
             spinsByCase.forEach((caseName, spinHistory) -> caseRepository.get(caseName).ifPresent(caseInst -> {
                 Pity pity = computePityFromHistory(caseInst, spinHistory.stream().map(SpinHistory::rewardName).toList());
                 spinsHistoryCache.computeIfAbsent(player.getName(), __ -> new ConcurrentHashMap<>())
@@ -98,7 +99,7 @@ public class SpinService implements Listener {
 
     @EventHandler
     void onQuit(PlayerQuitEvent event) {
-        historyGeneration.merge(event.getPlayer().getUniqueId(), 1L, Long::sum);
+        historyGeneration.remove(event.getPlayer().getUniqueId());
         spinsHistoryCache.remove(event.getPlayer().getName());
         spinsCache.remove(event.getPlayer().getName());
     }
@@ -132,13 +133,12 @@ public class SpinService implements Listener {
         SpinCost cost = SpinCost.of(caseImpl, spinsCount);
         if (caseImpl.isLocked(player) || !hasEnoughResources(player, caseImpl, cost)) return;
         if (!activeOpeners.add(player.getUniqueId())) return;
-        historyGeneration.merge(player.getUniqueId(), 1L, Long::sum);
+        historyGeneration.put(player.getUniqueId(), new Object());
         caseImpl.lock(player);
 
-        spinSqlService.getSpinsByCases(player.getName())
-            .thenCompose(history -> onMain(() -> {
+        spinSqlService.getSpinHistory(player.getName(), caseImpl.getKey())
+            .thenCompose(selected -> onMain(() -> {
                 if (!player.isOnline()) throw new IllegalStateException("Player left before payment");
-                List<SpinHistory> selected = history.getOrDefault(caseImpl.getKey(), List.of());
                 spinsHistoryCache.computeIfAbsent(player.getName(), ignored -> new ConcurrentHashMap<>())
                     .put(caseImpl.getKey(), new ArrayList<>(selected));
                 return prepareSpin(player, caseImpl, spinsCount, selected.stream().map(SpinHistory::rewardName).toList());
@@ -173,16 +173,23 @@ public class SpinService implements Listener {
     }
 
     private void deliver(Player player, Case caseImpl, PreparedSpin prepared, long date) {
-        if (!player.isOnline()) throw new IllegalStateException("History committed but player disconnected; reconcile reward delivery manually");
+        // History is already committed, so give-commands run even if the player has left; only the menu and cache need them online.
+        boolean online = player.isOnline();
         List<RewardIngredient> ingredients = new ArrayList<>();
         Set<String> unique = prepared.uniqueRewards();
         List<Reward> sorted = new ArrayList<>(prepared.rewards());
         sorted.sort(Comparator.comparingInt(reward -> reward.getType().ordinal()));
         for (Reward reward : sorted) {
             boolean repeat = unique.contains(reward.getKey());
-            ingredients.add(new RewardIngredient(player, reward, repeat));
+            if (online) ingredients.add(new RewardIngredient(player, reward, repeat));
             reward.give(player, repeat);
             unique.add(reward.getKey());
+        }
+        if (!online) {
+            elementGacha.getLogger().warning("Player " + player.getName() + " left before the result menu; " +
+                prepared.rewards().size() + " reward(s) of " + caseImpl.getKey() + " were issued by commands");
+            new CaseOpenEvent(player, caseImpl, prepared.rewards()).callEvent();
+            return;
         }
         menuManager.open(new RewardsMenu(ingredients), player);
         List<SpinHistory> latest = new ArrayList<>();
@@ -389,7 +396,7 @@ public class SpinService implements Listener {
         return CollectionUtils.getRandomListEntry(rewards.get(rarity));
     }
 
-    private record SpinCost(int sparks, int keys) {
+    record SpinCost(int sparks, int keys) {
         static SpinCost of(Case caseImpl, int spinsCount) {
             if (caseImpl.isRequireKey()) {
                 return new SpinCost(0, spinsCount);

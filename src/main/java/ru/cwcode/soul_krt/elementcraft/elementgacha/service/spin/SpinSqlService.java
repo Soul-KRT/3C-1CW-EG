@@ -11,6 +11,8 @@ import java.sql.*;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ForkJoinPool;
 
 @Service
 public class SpinSqlService {
@@ -19,6 +21,7 @@ public class SpinSqlService {
     private SpinSqlService() { suppliedDataSource = null; }
     SpinSqlService(DataSource dataSource) { suppliedDataSource = Objects.requireNonNull(dataSource); }
     private DataSource dataSource() { return suppliedDataSource != null ? suppliedDataSource : sqlService.getDataSource(); }
+    private Executor executor() { return suppliedDataSource != null ? ForkJoinPool.commonPool() : sqlService.getExecutor(); }
     public boolean isConnected() { return suppliedDataSource != null || sqlService.isConnected(); }
 
     public CompletableFuture<Boolean> hasReward(String nickname, String caseName, String reward) {
@@ -31,7 +34,7 @@ public class SpinSqlService {
                 statement.setString(3, reward);
                 try (ResultSet rows = statement.executeQuery()) { return rows.next(); }
             } catch (SQLException exception) { throw new CompletionException(exception); }
-        });
+        }, executor());
     }
     public CompletableFuture<Boolean> hasReward(String nickname, Case caseImpl, Reward reward) {
         return hasReward(nickname, caseImpl.getKey(), reward.getKey());
@@ -39,18 +42,24 @@ public class SpinSqlService {
     public CompletableFuture<Boolean> hasReward(Player player, Case caseImpl, Reward reward) {
         return hasReward(player.getName(), caseImpl, reward);
     }
-    public CompletableFuture<List<String>> getSpins(String nickname, String caseName) {
+    /** History of one case, newest result first: the order used for pity reconstruction. */
+    public CompletableFuture<List<SpinHistory>> getSpinHistory(String nickname, String caseName) {
         return CompletableFuture.supplyAsync(() -> {
-            String sql = "SELECT s.reward FROM spin_sessions ss JOIN spins s ON s.session_id=ss.id " +
+            String sql = "SELECT s.reward, ss.date FROM spin_sessions ss JOIN spins s ON s.session_id=ss.id " +
                          "WHERE ss.nickname=? AND ss.case_name=? ORDER BY s.id DESC";
             try (Connection connection = dataSource().getConnection(); PreparedStatement statement = connection.prepareStatement(sql)) {
                 statement.setString(1, nickname.toLowerCase(Locale.ROOT));
                 statement.setString(2, caseName);
-                List<String> rewards = new ArrayList<>();
-                try (ResultSet rows = statement.executeQuery()) { while (rows.next()) rewards.add(rows.getString(1)); }
-                return rewards;
+                List<SpinHistory> history = new ArrayList<>();
+                try (ResultSet rows = statement.executeQuery()) {
+                    while (rows.next()) history.add(new SpinHistory(caseName, rows.getString("reward"), rows.getLong("date")));
+                }
+                return history;
             } catch (SQLException exception) { throw new CompletionException(exception); }
-        });
+        }, executor());
+    }
+    public CompletableFuture<List<String>> getSpins(String nickname, String caseName) {
+        return getSpinHistory(nickname, caseName).thenApply(history -> history.stream().map(SpinHistory::rewardName).toList());
     }
     public CompletableFuture<List<String>> getSpins(Player player, Case caseImpl) {
         return getSpins(player.getName(), caseImpl.getKey());
@@ -71,7 +80,7 @@ public class SpinSqlService {
                 }
                 return result;
             } catch (SQLException exception) { throw new CompletionException(exception); }
-        });
+        }, executor());
     }
 
     public CompletableFuture<Long> insertSpinSession(String nickname, String caseName, List<String> rewards, long date) {
@@ -119,7 +128,7 @@ public class SpinSqlService {
                     throw exception;
                 }
             } catch (SQLException exception) { throw new CompletionException(exception); }
-        });
+        }, executor());
     }
     public CompletableFuture<Long> insertSpinSession(Player player, Case caseImpl, List<Reward> rewards, long date) {
         return insertSpinSession(player.getName(), caseImpl.getKey(), rewards.stream().map(Reward::getKey).toList(), date);

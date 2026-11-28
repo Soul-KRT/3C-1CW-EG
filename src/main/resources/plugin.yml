@@ -5,7 +5,7 @@ main: ru.cwcode.soul_krt.elementcraft.elementgacha.ElementGacha
 prefix: ElementGacha
 website: https://cwcode.ru/
 author: Soul_KRT
-depend: [ MineDI, RefreshMenu, CWUtils, PaperConfig ]
+depend: [ MineDI, RefreshMenu, CWCommands, CWConfig ]
 softdepend: [ ElementCraft, ElementCommons, ProjectKorra, DecentHolograms ]
 commands:
   elementgacha:

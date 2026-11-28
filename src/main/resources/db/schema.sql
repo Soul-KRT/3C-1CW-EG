@@ -50,3 +50,25 @@ SELECT s.id, ss.id AS session_id, ss.nickname, ss.case_name,
        ss.spin_count, s.position, s.reward, ss.date
 FROM spin_sessions ss
 JOIN spins s ON s.session_id = ss.id;
+
+-- One timeline per player: sparks operations and case openings.
+-- For SPIN rows amount is the number of results in the session.
+CREATE OR REPLACE SQL SECURITY INVOKER VIEW v_player_activity AS
+SELECT h.player AS nickname, h.date, _utf8mb4'SPARKS' COLLATE utf8mb4_unicode_ci AS source, h.operation AS action,
+       CASE WHEN h.reason LIKE _utf8mb4'Gacha:%' COLLATE utf8mb4_unicode_ci THEN SUBSTRING(h.reason, 7)
+            WHEN h.reason LIKE _utf8mb4'GachaRollback:%' COLLATE utf8mb4_unicode_ci THEN SUBSTRING(h.reason, 15) END AS case_name,
+       h.amount, h.reason AS details, h.id AS source_id
+FROM sparks_history h
+UNION ALL
+SELECT ss.nickname, ss.date, _utf8mb4'SPIN' COLLATE utf8mb4_unicode_ci,
+       CONCAT(_utf8mb4'OPEN_X', ss.spin_count) COLLATE utf8mb4_unicode_ci, ss.case_name,
+       ss.spin_count, NULL, ss.id
+FROM spin_sessions ss;
+
+-- All current resources of a player: the sparks balance and keys of every case.
+CREATE OR REPLACE SQL SECURITY INVOKER VIEW v_player_resources AS
+SELECT player AS nickname, _utf8mb4'SPARKS' COLLATE utf8mb4_unicode_ci AS resource, NULL AS case_name, amount
+FROM sparks
+UNION ALL
+SELECT nickname, _utf8mb4'KEYS' COLLATE utf8mb4_unicode_ci, case_name, amount
+FROM `keys`;

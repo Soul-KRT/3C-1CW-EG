@@ -16,6 +16,12 @@ public final class SchemaManager {
         COLUMNS.put("spin_sessions", List.of("id", "nickname", "case_name", "spin_count", "date"));
         COLUMNS.put("spins", List.of("id", "session_id", "reward", "position"));
     }
+    private static final Map<String, String> VIEWS = new LinkedHashMap<>();
+    static {
+        VIEWS.put("v_spin_history", "id, session_id, nickname, case_name, spin_count, position, reward, date");
+        VIEWS.put("v_player_activity", "nickname, date, source, action, case_name, amount, details, source_id");
+        VIEWS.put("v_player_resources", "nickname, resource, case_name, amount");
+    }
     private SchemaManager() {}
 
     public static void initialize(Connection connection) throws SQLException, IOException {
@@ -58,10 +64,12 @@ public final class SchemaManager {
         for (String index : List.of("idx_spin_sessions_player_case_date", "idx_spins_session_reward", "idx_sparks_history_player_date", "idx_keys_case_name")) {
             require(connection, "SELECT 1 FROM information_schema.statistics WHERE table_schema=DATABASE() AND index_name=?", index);
         }
-        require(connection, "SELECT 1 FROM information_schema.views WHERE table_schema=DATABASE() AND table_name='v_spin_history'", null);
-        try (Statement statement = connection.createStatement(); ResultSet ignored = statement.executeQuery(
-                "SELECT id, session_id, nickname, case_name, spin_count, position, reward, date FROM v_spin_history LIMIT 0")) {
-            // Verify the view's public columns without reading the history.
+        for (Map.Entry<String, String> view : VIEWS.entrySet()) {
+            require(connection, "SELECT 1 FROM information_schema.views WHERE table_schema=DATABASE() AND table_name=?", view.getKey());
+            try (Statement statement = connection.createStatement(); ResultSet ignored = statement.executeQuery(
+                    "SELECT " + view.getValue() + " FROM " + view.getKey() + " LIMIT 0")) {
+                // Verify the view's public columns without reading the data.
+            }
         }
     }
 

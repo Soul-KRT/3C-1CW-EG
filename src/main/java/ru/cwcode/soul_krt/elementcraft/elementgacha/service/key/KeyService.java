@@ -5,19 +5,20 @@ import org.bukkit.OfflinePlayer;
 import org.bukkit.entity.Player;
 import ru.cwcode.cwutils.scheduler.annotationRepeatable.Repeat;
 import ru.cwcode.soul_krt.elementcraft.elementgacha.data.Case;
+import ru.cwcode.soul_krt.elementcraft.elementgacha.service.SQLService;
 import ru.cwcode.tkach.minedi.annotation.Service;
 import ru.cwcode.tkach.minedi.extension.paper.placeholder.Placeholder;
 
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 @Service
 public class KeyService {
     private KeySqlService keySqlService;
+    private SQLService sqlService;
 
-    private Map<String, Map<String, Integer>> keysCache = new HashMap<>();
+    private volatile Map<String, Map<String, Integer>> keysCache = Map.of();
 
     private KeyService() {
     }
@@ -39,7 +40,7 @@ public class KeyService {
 
     public CompletableFuture<Map<String, Integer>> getKeys(String player) {
         String key = player.toLowerCase();
-        return CompletableFuture.supplyAsync(() -> keySqlService.getKeys(key));
+        return CompletableFuture.supplyAsync(() -> keySqlService.getKeys(key), sqlService.getExecutor());
     }
 
     public CompletableFuture<Map<String, Integer>> getKeys(Player player) {
@@ -48,7 +49,7 @@ public class KeyService {
 
     public CompletableFuture<Boolean> giveKeys(String player, String caseName, int amount) {
         String key = player.toLowerCase();
-        return CompletableFuture.supplyAsync(() -> keySqlService.addKeys(key, caseName, amount));
+        return CompletableFuture.supplyAsync(() -> keySqlService.addKeys(key, caseName, amount), sqlService.getExecutor());
     }
 
     public CompletableFuture<Boolean> giveKeys(Player player, Case caseImpl, int amount) {
@@ -57,7 +58,7 @@ public class KeyService {
 
     public CompletableFuture<Boolean> takeKeys(String player, String caseName, int amount) {
         String key = player.toLowerCase();
-        return CompletableFuture.supplyAsync(() -> keySqlService.takeKeys(key, caseName, amount));
+        return CompletableFuture.supplyAsync(() -> keySqlService.takeKeys(key, caseName, amount), sqlService.getExecutor());
     }
 
     public CompletableFuture<Boolean> takeKeys(Player player, Case caseImpl, int amount) {
